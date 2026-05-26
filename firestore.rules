@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    function isMunicipalWorker() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'municipal' || isAdmin());
+    }
+
+    // 1. Users Collection
+    match /users/{userId} {
+      // Anyone logged in can read their own data
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      // Admin/Municipal can read any user profile
+      allow read: if isMunicipalWorker();
+      // Users can write their own document (e.g. on signup/login)
+      allow write: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if isAdmin();
+    }
+
+    // 2. Reports Collection
+    match /reports/{reportId} {
+      // Any logged in user can read reports (or you can restrict citizens to just their own)
+      allow read: if isAuthenticated();
+      // Any logged in user can create a report
+      allow create: if isAuthenticated();
+      // Municipal and Admin can update reports (e.g. change status, escalate)
+      allow update: if isMunicipalWorker() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // 3. SLA Logs Collection
+    match /sla_logs/{logId} {
+      // Municipal/Admin can read SLA logs
+      allow read: if isMunicipalWorker();
+      // Anyone can create (so the system running checkAndEscalate with a user logged in can save logs)
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+    
+    // 4. Fallback for potential new collections for testing while building
+    // WARNING: Replace this in production. For now, it allows authenticated users basic access.
+    match /notifications/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+  }
+}
